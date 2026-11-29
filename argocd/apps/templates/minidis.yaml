@@ -6,17 +6,19 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: ghcr.io/shearlingenmouton
-    chart: minidis-helm
-    targetRevision: 1.0.0
+    repoURL: https://github.com/ShearlingEnMouton/minidis-platform
+    path: deploy/minidis
+    targetRevision: HEAD
     helm:
-      releaseName: minidis
+      valuesObject:
+        version: {{ .Values.minidis.version | quote }}
   destination:
     server: https://kubernetes.default.svc
     namespace: minidis
   syncPolicy:
     syncOptions:
       - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
     automated:
       prune: false
       selfHeal: true

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: apps
+description: Argo CD Applications of the minidis platform, deployed by the root Application (app of apps).
+type: application
+version: 0.1.0

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: minidis
+description: The Minidis resource that minidis-operator turns into a running minidis server.
+type: application
+version: 0.1.0

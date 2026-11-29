@@ -2,7 +2,7 @@
 
 Infrastructure for running [minidis](https://github.com/ShearlingEnMouton/minidis) on Google Kubernetes Engine (GKE) Autopilot. The cloud resources are defined with Terraform, and the workloads are deployed with Argo CD from this repository (GitOps).
 
-The state bucket, the GKE cluster, the Argo CD installation and the minidis application are in place. Monitoring and `terraform plan` in pull requests are planned.
+The state bucket, the GKE cluster, the Argo CD installation, [minidis-operator](https://github.com/ShearlingEnMouton/minidis-operator) and a minidis instance managed by it are in place. Monitoring and `terraform plan` in pull requests are planned.
 
 ## Architecture
 
@@ -12,12 +12,15 @@ flowchart LR
   ci["GitHub Actions<br/>fmt and validate on pull requests"]
   tf["Terraform<br/>bootstrap, gke, argocd"]
   state[("Cloud Storage<br/>Terraform state")]
-  ghcr[("GHCR<br/>minidis image and chart")]
+  opRepo["minidis-operator repository<br/>CRD, RBAC, controller"]
+  ghcr[("GHCR<br/>minidis and operator images")]
 
   subgraph gcp["Google Cloud, europe-west9"]
     subgraph gke["GKE Autopilot cluster, custom VPC"]
       argocd["Argo CD"]
-      minidis["minidis"]
+      operator["minidis-operator"]
+      cr["Minidis resource"]
+      minidis["minidis<br/>StatefulSet, Services"]
     end
   end
 
@@ -25,12 +28,16 @@ flowchart LR
   repo --> tf
   tf --> state
   tf -->|creates cluster, installs Argo CD| gke
-  argocd -->|watches argocd/apps| repo
-  argocd -->|pulls chart| ghcr
-  argocd -->|deploys| minidis
+  argocd -->|watches argocd/apps, deploy/minidis| repo
+  argocd -->|reads release tag| opRepo
+  argocd -->|deploys| operator
+  argocd -->|deploys| cr
+  operator -->|reconciles| cr
+  operator -->|creates| minidis
+  minidis -.->|pulls image| ghcr
 ```
 
-Terraform creates the cloud resources, installs Argo CD and registers one root Application. From there, Argo CD deploys whatever `argocd/apps` on the default branch describes.
+Terraform creates the cloud resources, installs Argo CD and registers one root Application. From there, Argo CD deploys whatever `argocd/apps` on the default branch describes: minidis-operator, and a `Minidis` resource that the operator turns into a running minidis server.
 
 ## Layout
 
@@ -39,7 +46,8 @@ Terraform creates the cloud resources, installs Argo CD and registers one root A
 | `terraform/bootstrap` | The Cloud Storage bucket that stores the Terraform state of the other configurations |
 | `terraform/gke` | The VPC network and subnet, and the GKE Autopilot cluster |
 | `terraform/argocd` | The Argo CD installation on the cluster, from the official Helm chart |
-| `argocd/apps` | Argo CD Applications, deployed by Argo CD from this repository |
+| `argocd/apps` | Helm chart that renders the Argo CD Applications. `values.yaml` pins the version of each application |
+| `deploy/minidis` | Helm chart that renders the `Minidis` resource |
 
 ## Requirements
 
@@ -135,9 +143,9 @@ The chart version is pinned in `main.tf`. `values.yaml` holds only the values th
 
 - The application controller, the repo server, the API server and Redis run with small resource requests. GKE Autopilot bills Pod requests and gives every container without requests 0.5 vCPU and 2 GiB of memory, so each component sets its own.
 - Dex (single sign-on), the notifications controller and the ApplicationSet controller are turned off, because this setup does not use them.
-- `configs.repositories` registers `ghcr.io/shearlingenmouton` as a Helm repository stored in an OCI registry (`enableOCI`), so Argo CD can pull the minidis chart. The registry is public, so no credentials are set.
+- `configs.cm` adds a health check for `Minidis` resources. Argo CD has no built-in health assessment for custom resources, so a short Lua script reads the `Ready` condition that minidis-operator sets: `True` is reported as Healthy, the `ReconcileFailed` reason as Degraded, and anything else as Progressing.
 
-A second release installs the `argocd-apps` chart with `apps-values.yaml`. It creates one Application, `apps`, that points Argo CD at `argocd/apps` on the default branch of this repository. This is the only Application that Terraform manages. The applications themselves are files under `argocd/apps`: Argo CD creates and syncs them, and changing an application only needs a commit to that directory.
+A second release installs the `argocd-apps` chart with `apps-values.yaml`. It creates one Application, `apps`, that points Argo CD at `argocd/apps` on the default branch of this repository. This is the only Application that Terraform manages. `argocd/apps` is a Helm chart, which Argo CD detects from its `Chart.yaml` and renders into the other Applications; changing an application only needs a commit to that directory. See [Applications](#applications).
 
 The Argo CD server is reachable only inside the cluster (`ClusterIP`). To open the web UI:
 
@@ -152,6 +160,26 @@ Then open `https://localhost:8080` and sign in as `admin`. `terraform output -ra
 | `project_id` | none | Google Cloud project that holds the cluster |
 | `region` | `europe-west9` | Region of the cluster |
 | `cluster_name` | `minidis` | Name of the cluster created by `terraform/gke` |
+
+## Applications
+
+`argocd/apps/values.yaml` holds the version of every application. Rolling out a new version means changing it there and merging the change to `main`; Argo CD picks it up on its next poll of the repository.
+
+```yaml
+operator:
+  version: v0.3.0
+minidis:
+  version: "1.0.0"
+```
+
+| Application | Source | Description |
+| --- | --- | --- |
+| `minidis-operator` | `config/default` of the minidis-operator repository, at the release tag `operator.version` | Installs the `Minidis` CRD, the RBAC rules and the controller Deployment in `minidis-operator-system`. The controller image is set to the same version through `kustomize.images`. The Application is in sync wave `-1`, so it is synced before the resources that need the CRD. |
+| `minidis` | `deploy/minidis` of this repository | Renders the `Minidis` resource in the `minidis` namespace, with `minidis.version` as the image tag. `deploy/minidis/values.yaml` holds the other settings: storage size, resource requests and fsync policy. The `SkipDryRunOnMissingResource` sync option lets the first sync proceed before the CRD exists. |
+
+minidis-operator creates the StatefulSet, the Service and the headless Service of the instance, and reports its state in the `Ready` condition. Argo CD shows these objects under the `Minidis` resource in the application tree. Increasing `storage.size` in `deploy/minidis/values.yaml` grows the persistent volume claim; the default GKE StorageClass allows volume expansion.
+
+Both Applications sync automatically and correct manual changes (`selfHeal`). Pruning is turned off, so removing a resource from Git does not delete it from the cluster.
 
 ## Continuous integration
 

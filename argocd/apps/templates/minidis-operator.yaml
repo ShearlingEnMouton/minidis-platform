@@ -1,0 +1,23 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: minidis-operator
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ShearlingEnMouton/minidis-operator
+    path: config/default
+    targetRevision: {{ .Values.operator.version }}
+    kustomize:
+      images:
+        - controller=ghcr.io/shearlingenmouton/minidis-operator:{{ trimPrefix "v" .Values.operator.version }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: minidis-operator-system
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true

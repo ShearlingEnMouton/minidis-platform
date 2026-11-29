@@ -1,0 +1,11 @@
+apiVersion: minidis.shearlingenmouton.github.io/v1alpha1
+kind: Minidis
+metadata:
+  name: minidis
+spec:
+  version: {{ .Values.version | quote }}
+  storage:
+    {{- toYaml .Values.storage | nindent 4 }}
+  resources:
+    {{- toYaml .Values.resources | nindent 4 }}
+  fsync: {{ .Values.fsync }}

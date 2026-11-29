@@ -42,9 +42,19 @@ applicationSet:
   replicas: 0
 
 configs:
-  repositories:
-    minidis-helm:
-      name: minidis-helm
-      type: helm
-      url: ghcr.io/shearlingenmouton
-      enableOCI: "true"
+  cm:
+    resource.customizations.health.minidis.shearlingenmouton.github.io_Minidis: |
+      hs = { status = "Progressing", message = "Waiting for the Ready condition" }
+      if obj.status ~= nil and obj.status.conditions ~= nil then
+        for _, c in ipairs(obj.status.conditions) do
+          if c.type == "Ready" then
+            if c.status == "True" then
+              hs.status = "Healthy"
+            elseif c.reason == "ReconcileFailed" then
+              hs.status = "Degraded"
+            end
+            hs.message = c.message
+          end
+        end
+      end
+      return hs

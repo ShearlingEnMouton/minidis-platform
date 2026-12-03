@@ -1,0 +1,11 @@
+{{- if .Values.dashboard.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: minidis-dashboard
+  labels:
+    grafana_dashboard: "1"
+data:
+  minidis.json: |
+    {{- .Files.Get "dashboards/minidis.json" | nindent 4 }}
+{{- end }}

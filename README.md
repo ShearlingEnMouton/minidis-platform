@@ -52,7 +52,7 @@ Terraform creates the cloud resources, installs Argo CD and registers one root A
 | `terraform/gke` | The VPC network and subnet, and the GKE Autopilot cluster |
 | `terraform/argocd` | The Argo CD installation on the cluster, from the official Helm chart |
 | `argocd/apps` | Helm chart that renders the Argo CD Applications. `values.yaml` pins the version of each application |
-| `deploy/minidis` | Helm chart that renders the `Minidis` resource and the `PodMonitor` that scrapes it |
+| `deploy/minidis` | Helm chart that renders the `Minidis` resource, the `PodMonitor` that scrapes it and the Grafana dashboard |
 | `deploy/monitoring` | Plain manifests for the `monitoring` namespace: the `SealedSecret` that holds the Grafana admin credentials |
 
 ## Requirements
@@ -201,6 +201,15 @@ All Applications sync automatically and correct manual changes (`selfHeal`). Pru
 ## Monitoring
 
 `deploy/minidis` renders a `PodMonitor` that selects the minidis pod by its `app: minidis` label and scrapes its `metrics` port. minidis serves Prometheus metrics at `/metrics` from version 1.1.0, and minidis-operator exposes the named `metrics` container port from version 0.4.0. A `PodMonitor` is used instead of a `ServiceMonitor` because the Service that the operator creates has no labels to select it by. Set `podMonitor.enabled` to `false` in `deploy/minidis/values.yaml` on a cluster without the Prometheus Operator CRDs.
+
+`deploy/minidis` also renders the `minidis` Grafana dashboard from `dashboards/minidis.json` into a ConfigMap labeled `grafana_dashboard: "1"`. The Grafana sidecar of kube-prometheus-stack watches ConfigMaps with this label in every namespace and loads them as provisioned dashboards, so the dashboard is installed together with the instance it shows. Set `dashboard.enabled` to `false` in `deploy/minidis/values.yaml` to leave it out. The dashboard shows:
+
+- Scrape status, uptime, version and build variant, connected clients, keys and container restarts
+- Commands and error replies per second, by command and error code, and the error ratio
+- Open and new connections, keys over time, expired keys removed per second and the AOF size
+- Memory and CPU usage of the container against its requests, from cAdvisor and kube-state-metrics
+
+Its queries refer to the Prometheus data source by the UID `prometheus`, which kube-prometheus-stack assigns to the data source it creates. A provisioned dashboard cannot be saved from the Grafana UI. To change it, save an edited copy in Grafana, read its classic JSON model from `/api/dashboards/uid/<uid>` (the `dashboard` field), and replace `dashboards/minidis.json` with it. Remove `id` and `version`, and keep `"uid": "minidis"` so that the URL of the dashboard stays `/d/minidis`.
 
 The values of `kubePrometheusStack` differ from the chart defaults in these points:
 

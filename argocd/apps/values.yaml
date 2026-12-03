@@ -39,3 +39,7 @@ kubePrometheusStack:
                 requests:
                   storage: 10Gi
 
+sealedSecrets:
+  version: 2.22.0
+  values:
+    fullnameOverride: sealed-secrets-controller

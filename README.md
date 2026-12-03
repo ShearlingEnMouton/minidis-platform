@@ -21,6 +21,7 @@ flowchart LR
       operator["minidis-operator"]
       cr["Minidis resource"]
       minidis["minidis<br/>StatefulSet, Services"]
+      sealed["sealed-secrets controller"]
       monitoring["kube-prometheus-stack<br/>Prometheus, Grafana"]
     end
   end
@@ -35,6 +36,7 @@ flowchart LR
   argocd -->|deploys| cr
   operator -->|reconciles| cr
   operator -->|creates| minidis
+  argocd -->|deploys| sealed
   argocd -->|deploys| monitoring
   monitoring -->|scrapes /metrics| minidis
   minidis -.->|pulls image| ghcr
@@ -176,6 +178,9 @@ minidis:
 kubePrometheusStack:
   version: 94.4.1
   values: {}
+sealedSecrets:
+  version: 2.22.0
+  values: {}
 ```
 
 For the charts from external Helm repositories, `values` holds the chart values. The Application passes them to the chart unchanged through `helm.valuesObject`, so the keys follow the chart's own values file.
@@ -184,6 +189,7 @@ For the charts from external Helm repositories, `values` holds the chart values.
 | --- | --- | --- |
 | `minidis-operator` | `config/default` of the minidis-operator repository, at the release tag `operator.version` | Installs the `Minidis` CRD, the RBAC rules and the controller Deployment in `minidis-operator-system`. The controller image is set to the same version through `kustomize.images`. The Application is in sync wave `-1`, so it is synced before the resources that need the CRD. |
 | `minidis` | `deploy/minidis` of this repository | Renders the `Minidis` resource in the `minidis` namespace, with `minidis.version` as the image tag. `deploy/minidis/values.yaml` holds the other settings: storage size, resource requests and fsync policy. The `SkipDryRunOnMissingResource` sync option lets the first sync proceed before the CRD exists. |
+| `sealed-secrets` | The `sealed-secrets` chart of `https://bitnami.github.io/sealed-secrets`, at the version `sealedSecrets.version` | Installs the Sealed Secrets controller in `kube-system`, which decrypts `SealedSecret` resources into Secrets. `fullnameOverride: sealed-secrets-controller` gives the controller the name that `kubeseal` looks for by default. Sync wave `-2`. |
 | `kube-prometheus-stack` | The `kube-prometheus-stack` chart of `https://prometheus-community.github.io/helm-charts`, at the version `kubePrometheusStack.version` | Installs the Prometheus Operator, Prometheus, Alertmanager, Grafana, node-exporter and kube-state-metrics in the `monitoring` namespace. Sync wave `-1`. The `ServerSideApply` sync option is required, because some CRDs of the chart are too large for the annotation that client-side apply writes. |
 
 minidis-operator creates the StatefulSet, the Service and the headless Service of the instance, and reports its state in the `Ready` condition. Argo CD shows these objects under the `Minidis` resource in the application tree. Increasing `storage.size` in `deploy/minidis/values.yaml` grows the persistent volume claim; the default GKE StorageClass allows volume expansion.
@@ -216,6 +222,14 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090:909
 ```
 
 The minidis target appears under Status, Targets in Prometheus as `podMonitor/minidis/minidis/0`.
+
+**Sealed Secrets key.** The controller creates its key pair on first start and stores it in `kube-system` as a Secret with the label `sealedsecrets.bitnami.com/sealed-secrets-key`. A `SealedSecret` can only be decrypted with that key, so back it up outside the cluster. A new cluster without the old key cannot decrypt the sealed secrets in Git. The controller adds a new key periodically and keeps the old ones, so take the backup again after a renewal:
+
+```sh
+kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key -o yaml > sealed-secrets-keys.yaml
+```
+
+Store this file outside the repository; it can decrypt every sealed secret of the cluster.
 
 ## Continuous integration
 

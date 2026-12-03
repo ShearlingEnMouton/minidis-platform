@@ -11,3 +11,6 @@ resources:
     memory: 128Mi
 
 fsync: everysec
+
+podMonitor:
+  enabled: true

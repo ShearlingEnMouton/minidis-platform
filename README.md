@@ -2,7 +2,7 @@
 
 Infrastructure for running [minidis](https://github.com/ShearlingEnMouton/minidis) on Google Kubernetes Engine (GKE) Autopilot. The cloud resources are defined with Terraform, and the workloads are deployed with Argo CD from this repository (GitOps).
 
-The state bucket, the GKE cluster, the Argo CD installation, [minidis-operator](https://github.com/ShearlingEnMouton/minidis-operator) and a minidis instance managed by it are in place. Monitoring and `terraform plan` in pull requests are planned.
+The state bucket, the GKE cluster, the Argo CD installation, [minidis-operator](https://github.com/ShearlingEnMouton/minidis-operator) and a minidis instance managed by it, and Prometheus and Grafana from kube-prometheus-stack are in place. `terraform plan` in pull requests is planned.
 
 ## Architecture
 
@@ -21,6 +21,7 @@ flowchart LR
       operator["minidis-operator"]
       cr["Minidis resource"]
       minidis["minidis<br/>StatefulSet, Services"]
+      monitoring["kube-prometheus-stack<br/>Prometheus, Grafana"]
     end
   end
 
@@ -34,6 +35,8 @@ flowchart LR
   argocd -->|deploys| cr
   operator -->|reconciles| cr
   operator -->|creates| minidis
+  argocd -->|deploys| monitoring
+  monitoring -->|scrapes /metrics| minidis
   minidis -.->|pulls image| ghcr
 ```
 
@@ -47,7 +50,7 @@ Terraform creates the cloud resources, installs Argo CD and registers one root A
 | `terraform/gke` | The VPC network and subnet, and the GKE Autopilot cluster |
 | `terraform/argocd` | The Argo CD installation on the cluster, from the official Helm chart |
 | `argocd/apps` | Helm chart that renders the Argo CD Applications. `values.yaml` pins the version of each application |
-| `deploy/minidis` | Helm chart that renders the `Minidis` resource |
+| `deploy/minidis` | Helm chart that renders the `Minidis` resource and the `PodMonitor` that scrapes it |
 
 ## Requirements
 
@@ -167,19 +170,52 @@ Then open `https://localhost:8080` and sign in as `admin`. `terraform output -ra
 
 ```yaml
 operator:
-  version: v0.3.0
+  version: v0.4.0
 minidis:
-  version: "1.0.0"
+  version: "1.1.0"
+kubePrometheusStack:
+  version: 94.4.1
+  values: {}
 ```
+
+For the charts from external Helm repositories, `values` holds the chart values. The Application passes them to the chart unchanged through `helm.valuesObject`, so the keys follow the chart's own values file.
 
 | Application | Source | Description |
 | --- | --- | --- |
 | `minidis-operator` | `config/default` of the minidis-operator repository, at the release tag `operator.version` | Installs the `Minidis` CRD, the RBAC rules and the controller Deployment in `minidis-operator-system`. The controller image is set to the same version through `kustomize.images`. The Application is in sync wave `-1`, so it is synced before the resources that need the CRD. |
 | `minidis` | `deploy/minidis` of this repository | Renders the `Minidis` resource in the `minidis` namespace, with `minidis.version` as the image tag. `deploy/minidis/values.yaml` holds the other settings: storage size, resource requests and fsync policy. The `SkipDryRunOnMissingResource` sync option lets the first sync proceed before the CRD exists. |
+| `kube-prometheus-stack` | The `kube-prometheus-stack` chart of `https://prometheus-community.github.io/helm-charts`, at the version `kubePrometheusStack.version` | Installs the Prometheus Operator, Prometheus, Alertmanager, Grafana, node-exporter and kube-state-metrics in the `monitoring` namespace. Sync wave `-1`. The `ServerSideApply` sync option is required, because some CRDs of the chart are too large for the annotation that client-side apply writes. |
 
 minidis-operator creates the StatefulSet, the Service and the headless Service of the instance, and reports its state in the `Ready` condition. Argo CD shows these objects under the `Minidis` resource in the application tree. Increasing `storage.size` in `deploy/minidis/values.yaml` grows the persistent volume claim; the default GKE StorageClass allows volume expansion.
 
-Both Applications sync automatically and correct manual changes (`selfHeal`). Pruning is turned off, so removing a resource from Git does not delete it from the cluster.
+All Applications sync automatically and correct manual changes (`selfHeal`). Pruning is turned off, so removing a resource from Git does not delete it from the cluster.
+
+## Monitoring
+
+`deploy/minidis` renders a `PodMonitor` that selects the minidis pod by its `app: minidis` label and scrapes its `metrics` port. minidis serves Prometheus metrics at `/metrics` from version 1.1.0, and minidis-operator exposes the named `metrics` container port from version 0.4.0. A `PodMonitor` is used instead of a `ServiceMonitor` because the Service that the operator creates has no labels to select it by. Set `podMonitor.enabled` to `false` in `deploy/minidis/values.yaml` on a cluster without the Prometheus Operator CRDs.
+
+The values of `kubePrometheusStack` differ from the chart defaults in these points:
+
+- Prometheus selects every `PodMonitor`, `ServiceMonitor` and `PrometheusRule` in the cluster (`*SelectorNilUsesHelmValues: false`). By default it selects only the objects that carry the Helm release label, which the `PodMonitor` of `deploy/minidis` does not.
+- Prometheus keeps 15 days of data on a 10 GiB persistent volume claim. Without a claim, the data is lost when the pod restarts.
+- The scrape jobs for the kube-controller-manager, kube-scheduler, kube-proxy and etcd are turned off. On k3s these components run inside the k3s server process and serve their metrics on `127.0.0.1` only, so their targets would always be down.
+- Grafana reads the admin credentials from the `grafana-admin` Secret in the `monitoring` namespace (keys `admin-user` and `admin-password`). A password generated by the chart changes on every render, which Argo CD reports as a difference on every sync.
+
+The `grafana-admin` Secret is not created by this repository yet. Until it exists, the Grafana pod waits in `CreateContainerConfigError`; the rest of the stack runs. It is planned as a `SealedSecret` in Git. In the meantime, create it by hand:
+
+```sh
+kubectl -n monitoring create secret generic grafana-admin \
+  --from-literal=admin-user=admin --from-literal=admin-password='<password>'
+```
+
+Grafana and Prometheus are not exposed outside the cluster. To open them, forward their Services:
+
+```sh
+kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
+kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090:9090
+```
+
+The minidis target appears under Status, Targets in Prometheus as `podMonitor/minidis/minidis/0`.
 
 ## Continuous integration
 

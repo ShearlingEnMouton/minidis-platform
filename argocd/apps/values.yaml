@@ -3,8 +3,43 @@
 
 operator:
   # Release tag of minidis-operator. The image tag is the same version without the leading "v".
-  version: v0.3.0
+  version: v0.4.0
 
 minidis:
   # Tag of the minidis image run by the Minidis resource.
-  version: "1.0.0"
+  version: "1.1.0"
+
+kubePrometheusStack:
+  version: 94.4.1
+  values:
+    kubeControllerManager:
+      enabled: false
+    kubeScheduler:
+      enabled: false
+    kubeProxy:
+      enabled: false
+    kubeEtcd:
+      enabled: false
+    grafana:
+      admin:
+        existingSecret: grafana-admin
+        userKey: admin-user
+        passwordKey: admin-password
+    prometheus:
+      prometheusSpec:
+        podMonitorSelectorNilUsesHelmValues: false
+        serviceMonitorSelectorNilUsesHelmValues: false
+        ruleSelectorNilUsesHelmValues: false
+        retention: 15d
+        storageSpec:
+          volumeClaimTemplate:
+            spec:
+              accessModes: ["ReadWriteOnce"]
+              resources:
+                requests:
+                  storage: 10Gi
+
+sealedSecrets:
+  version: 2.22.0
+  values:
+    fullnameOverride: sealed-secrets-controller

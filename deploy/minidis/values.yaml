@@ -1,5 +1,5 @@
 # The version is set by the minidis Application from argocd/apps/values.yaml.
-version: "1.0.0"
+version: "1.1.0"
 
 storage:
   size: 2Gi
@@ -11,3 +11,6 @@ resources:
     memory: 128Mi
 
 fsync: everysec
+
+podMonitor:
+  enabled: true

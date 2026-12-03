@@ -1,0 +1,12 @@
+{{- if .Values.podMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: minidis
+spec:
+  selector:
+    matchLabels:
+      app: minidis
+  podMetricsEndpoints:
+  - port: metrics
+{{- end }}

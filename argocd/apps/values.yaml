@@ -3,7 +3,7 @@
 
 operator:
   # Release tag of minidis-operator. The image tag is the same version without the leading "v".
-  version: v0.4.0
+  version: v0.4.2
 
 minidis:
   # Tag of the minidis image run by the Minidis resource.

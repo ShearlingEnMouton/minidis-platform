@@ -175,7 +175,7 @@ Then open `https://localhost:8080` and sign in as `admin`. `terraform output -ra
 operator:
   version: v0.4.0
 minidis:
-  version: "1.1.1"
+  version: "1.1.2"
 kubePrometheusStack:
   version: 94.4.1
   values: {}
